@@ -521,6 +521,13 @@ end)
 hooksecurefunc(frame, "UpdateDisplay", RefreshControls)
 frame:HookScript("OnShow", Sync)
 
+local function ShowBagSlot(tooltip, bag, slot)
+    ClearLootView(tooltip)
+    Query(tooltip, "B", bag, slot)
+    tooltip.arcanaAffixBag = tooltip.arcanaAffixView
+end
+
+local firstBankSlot = BankButtonIDToInvSlotID and BankButtonIDToInvSlotID(1)
 local function HookTooltip(tooltip)
     tooltip:HookScript("OnTooltipCleared", function(self)
         self.arcanaAffixLine, self.arcanaAffixView, self.arcanaAffixSnapshot = nil, nil, nil
@@ -546,17 +553,28 @@ local function HookTooltip(tooltip)
         self.arcanaAffixBuyback = nil
         RemoveLine(self)
     end)
-    hooksecurefunc(tooltip, "SetBagItem", function(self, bag, slot)
-        ClearLootView(self); Query(self, "B", bag, slot)
-        self.arcanaAffixBag = self.arcanaAffixView
-    end)
+    hooksecurefunc(tooltip, "SetBagItem", ShowBagSlot)
     hooksecurefunc(tooltip, "SetHyperlink", ClearBagView)
     hooksecurefunc(tooltip, "SetText", ClearBagView)
     tooltip:HookScript("OnTooltipSetSpell", ClearBagView)
     tooltip:HookScript("OnTooltipSetUnit", ClearBagView)
     hooksecurefunc(tooltip, "SetInventoryItem", function(self, unit, slot)
+        -- Bagnon and the stock bank frame use inventory IDs for the main bank.
+        -- Bind the actual bank container so reanchoring reuses its exact copy.
+        local isPlayer = UnitIsUnit(unit, "player")
+        if isPlayer and firstBankSlot and slot >= firstBankSlot and slot < firstBankSlot + NUM_BANKGENERIC_SLOTS then
+            local bankSlot = slot - firstBankSlot + 1
+            local link = GetContainerItemLink(BANK_CONTAINER, bankSlot)
+            if link and link == CurrentLink(self) then
+                ShowBagSlot(self, BANK_CONTAINER, bankSlot)
+            else
+                ClearBagView(self)
+                ClearLootView(self)
+            end
+            return
+        end
         ClearBagView(self); ClearLootView(self)
-        if UnitIsUnit(unit, "player") then Query(self, "E", slot, 0)
+        if isPlayer then Query(self, "E", slot, 0)
         elseif UnitGUID(unit) then Query(self, "I", slot, UnitGUID(unit)) end
     end)
     hooksecurefunc(tooltip, "SetTradePlayerItem", function(self, slot) ClearBagView(self); ClearLootView(self); Query(self, "T", 0, slot) end)
@@ -894,6 +912,10 @@ local invalidations = {
 local contextEvents = { LOOT_OPENED=0, AUCTION_ITEM_LIST_UPDATE=2, AUCTION_OWNED_LIST_UPDATE=3,
     AUCTION_BIDDER_LIST_UPDATE=4, MAIL_INBOX_UPDATE=5 }
 events:SetScript("OnEvent", function(self, event, ...)
+    if event == "BANKFRAME_CLOSED" then
+        local view = GameTooltip.arcanaAffixBag
+        if view and (view.first == BANK_CONTAINER or view.first > NUM_BAG_SLOTS) then ClearBagView(GameTooltip) end
+    end
     for _, context in ipairs(invalidations[event] or {}) do Invalidate(context) end
     if event == "UNIT_INVENTORY_CHANGED" then
         local unit = ...

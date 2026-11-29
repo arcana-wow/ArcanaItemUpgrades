@@ -83,6 +83,8 @@ function UnitGUID(unit) return unit=="target" and targetGuid or "0x0000000000000
 local belt="|Hitem:6468:0:0:0:0:0:0:0:24|h[Deviate Scale Belt]|h"
 local boots=belt
 local links={[6]=belt}
+BANK_CONTAINER, NUM_BANKGENERIC_SLOTS, NUM_BAG_SLOTS = -1, 28, 4
+function BankButtonIDToInvSlotID(button) return 39 + button end
 function GetInventoryItemLink(unit, slot) return links[slot] end
 function GetContainerItemLink(bag, slot) return belt end
 UISpecialFrames={}; SlashCmdList={}; UIParent=CreateFrame("Frame")
@@ -268,11 +270,17 @@ local function affix(text) affixEvents.scripts.OnEvent(affixEvents,"CHAT_MSG_ADD
 local arp=2*524288+18*4096+2*64+44
 local haste=2*524288+18*4096+2*64+36
 affix("SYNC");affix("E\t5\t6468\t101\t"..arp.."\t1")
-affix("B\t0\t1\t6468\t102\t"..haste.."\t1");affix("DONE")
+affix("B\t0\t1\t6468\t102\t"..haste.."\t1")
+affix("B\t-1\t1\t6468\t103\t"..haste.."\t1");affix("DONE")
 tooltip:SetInventoryItem("player",6);reply(latest(),101,3)
 check(rank(3) and has("+2 Armor Penetration Rating"),"equipped ArP and upgrade coexist")
 tooltip:SetBagItem(0,1);reply(latest(),102,0)
 check(rank(0) and has("+2 Haste Rating") and not has("+2 Armor Penetration Rating"),"bag haste and zero rank coexist")
+links[40]=belt
+tooltip:SetOwner(owner);tooltip:SetInventoryItem("player",40);reply(latest(),103,1)
+check(rank(1) and has("+2 Haste Rating"),"upgrade reply rebuilds the bank tooltip with its affix intact")
+tooltip:SetOwner(owner);tooltip:SetInventoryItem("player",40)
+check(rank(1) and has("+2 Haste Rating"),"both bank rows survive the next owner reset")
 local host=ArcanaItemUpgradesFrame
 host.serviceTab="Tempering";host:UpdateDisplay()
 local unavailable=false
