@@ -68,7 +68,7 @@ function P.Receive(state, message)
     local completedContext
     if f[1] == "BEGIN" then
         local context, sequence = P.UInt(f[2]), P.UInt(f[3])
-        if context and context <= 5 and sequence then
+        if context and context <= 6 and sequence then
             -- One snapshot per context can be in flight on the ordered chat stream.
             for oldSequence, old in pairs(state.building) do
                 if old.context == context then state.building[oldSequence] = nil end

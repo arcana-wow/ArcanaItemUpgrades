@@ -159,6 +159,29 @@ function GetAuctionItemInfo(kind,index)
 end
 function tooltip:SetAuctionItem(kind,index) rebuild(GetAuctionItemLink(kind,index)) end
 
+local auctionChoices, composeItems, cursorLink = nil, {}, nil
+function EasyMenu(rows) auctionChoices = rows end
+function GetLootSlotLink() return bagLink end
+function GetLootRollItemLink() return bagLink end
+function GetGuildBankItemLink() return bagLink end
+function GetInboxItemLink() return bagLink end
+function GetTradePlayerItemLink() return bagLink end
+function GetTradeTargetItemLink() return bagLink end
+function HandleModifiedItemClick(link) return ChatEdit_InsertLink(link) end
+function debugstack(level)
+    local call = debug.getinfo(level + 1, "Sl")
+    return call and (call.short_src..":"..call.currentline) or ""
+end
+SendMailFrame = {visible=false, IsShown=function(self) return self.visible end}
+function GetSendMailItem(i) return composeItems[i] and composeItems[i]:match("|h%[(.-)%]|h") end
+function PickupContainerItem(bag, slot) cursorLink = GetContainerItemLink(bag,slot) end
+function GetCursorInfo() if cursorLink then return "item", ArcanaAffixProtocol.Entry(cursorLink), cursorLink end end
+function ClickSendMailItemButton(i) composeItems[i], cursorLink = cursorLink, composeItems[i] end
+function SendMailAttachmentButton_OnClick(button) ClickSendMailItemButton(button:GetID()) end
+function UseContainerItem(bag,slot)
+    for index=1,12 do if not composeItems[index] then composeItems[index]=GetContainerItemLink(bag,slot);return end end
+end
+
 dofile("AffixProtocol.lua")
 dofile("ArcanaItemAffixes.lua")
 local events=frames[#frames]
@@ -1261,6 +1284,98 @@ do
     start=#sent; SendChatMessage(activeEdit.text,"SAY")
     check(relayPayload(start)=="1\t "..ring.." "..ring.."\t1:"..firstToken,
         "an ordinary bag share does not discard the other ring's bonus")
+    activeEdit,modifiedClick=nil,false
+end
+do
+    receive("RELAY\t1\tBAG\t2")
+    LOOT_ITEM_PUSHED_SELF, LOOT_ITEM_PUSHED_SELF_MULTIPLE = "You receive item: %s.", "You receive item: %sx%d."
+    ERR_QUEST_REWARD_ITEM_S, ERR_QUEST_REWARD_ITEM_MULT_IS = "Received item: %s.", "Received %d of item: %s."
+    local belt = "|cffa335ee|Hitem:23219:0:0:0:0:0:0:0:60|h[Girdle of the Mentor]|h|r"
+    for i, token in ipairs({firstToken,secondToken}) do
+        receive(table.concat({"PN",23219,0,0,1,1,"Tester",token},"\t"))
+        local result=filterChat("LOOT",format(LOOT_ITEM_PUSHED_SELF,belt),2100+i)
+        check(result:find(":AAF:"..token,1,true),"same-name satchel receipt keeps its own roll")
+    end
+    receive(table.concat({"QN",23219,0,0,2,1,"Tester",secondToken},"\t"))
+    check(filterChat("SYSTEM",format(ERR_QUEST_REWARD_ITEM_MULT_IS,2,belt),2103):find(secondToken,1,true),
+        "quest reward summary keeps the selected copies' roll")
+    check(filterChat("SYSTEM","Group reward: "..belt.."[AAF:"..firstToken.."]",2104):find(":AAF:"..firstToken,1,true),
+        "cooperative reward system link retains its signed roll")
+    LOOT_ROLL_NEED_SELF, LOOT_ROLL_GREED = "You have selected Need for: %s", "%s has selected Greed for: %s"
+    LOOT_ROLL_ROLLED_NEED, LOOT_ROLL_WON, LOOT_ROLL_ALL_PASSED = "Need Roll - %d for %s by %s", "%s won: %s", "Everyone passed on: %s"
+    LOOT_ROLL_PASSED_AUTO_FEMALE="%s automatically passed on: %s because she cannot loot that item."
+    local function roll(kind,self,name,number,vote,auto,text,id)
+        receive(table.concat({"RN",23219,0,0,kind,self,name,number,vote,auto,firstToken},"\t"))
+        check(filterChat("LOOT",text,id):find(":AAF:"..firstToken,1,true),"native group roll "..id)
+    end
+    roll(0,1,"Tester",0,0,0,format(LOOT_ROLL_NEED_SELF,belt),2110)
+    roll(0,0,"Other",128,2,0,format(LOOT_ROLL_GREED,"Other",belt),2111)
+    roll(0,0,"Other",42,1,0,format(LOOT_ROLL_ROLLED_NEED,42,belt,"Other"),2112)
+    roll(1,0,"Other",42,1,0,format(LOOT_ROLL_WON,"Other",belt),2113)
+    roll(2,0,"",0,0,0,format(LOOT_ROLL_ALL_PASSED,belt),2114)
+    roll(0,0,"Other",128,0,1,format(LOOT_ROLL_PASSED_AUTO_FEMALE,"Other",belt),2115)
+    activeEdit, modifiedClick, bagLink = editor(255), true, belt
+    activeEdit.IsShown=function() return true end
+    local function capture(pattern)
+        check(sent[#sent]:match(pattern),"capture exact native source "..pattern)
+        activeEdit:SetText("")
+    end
+    HandleModifiedItemClick(GetInboxItemLink(3,2))
+    capture("^CC\t%d+\tS\t5\t50\t23219$")
+    HandleModifiedItemClick(GetTradeTargetItemLink(3))
+    capture("^CC\t%d+\tT\t1\t3\t23219$")
+    HandleModifiedItemClick(GetGuildBankItemLink(2,7))
+    capture("^CC\t%d+\tS\t6\t207\t23219$")
+    HandleModifiedItemClick(GetLootSlotLink(4))
+    capture("^CC\t%d+\tS\t0\t4\t23219$")
+    receive("BEGIN\t6\t1000")
+    receive("C\t1000\t207\t23219\t318\t"..strength.."\t1\t\t"..secondToken)
+    receive("END\t1000")
+    HandleModifiedItemClick(GetGuildBankItemLink(2,7))
+    check(activeEdit.text:find(secondToken,1,true),"guild bank Shift-click uses the published copy")
+    activeEdit:SetText("")
+    event("START_LOOT_ROLL",51)
+    HandleModifiedItemClick(GetLootRollItemLink(51))
+    check(activeEdit.text:find(":AAF:D%d+|h"),"an immediate roll share stays bound while its snapshot is in flight")
+    local beforeRollSend=#sent
+    SendChatMessage(activeEdit.text,"WHISPER",nil,"Other")
+    check(#sent==beforeRollSend,"an unresolved roll is held before sending")
+    activeEdit:SetText("")
+    receive("BEGIN\t1\t1001")
+    receive("C\t1001\t0\t23219\t812\t"..strength.."\t1\t\t"..firstToken)
+    receive("END\t1001")
+    tick()
+    check(wireChat[2]=="WHISPER" and wireChat[4]=="Other" and relayPayload(beforeRollSend):find(firstToken,1,true),
+        "the queued message retains the original recipient and verified roll")
+    HandleModifiedItemClick(GetLootRollItemLink(51))
+    check(activeEdit.text:find(firstToken,1,true),"roll popup handles a late snapshot and a cold tooltip")
+    activeEdit:SetText("")
+    SendMailFrame.visible = true
+    PickupContainerItem(0,1)
+    local first=sent[#sent]:match("^BC\t(%d+)\t0\t1\t23219$")
+    ClickSendMailItemButton(1)
+    UseContainerItem(0,2)
+    local second=sent[#sent]:match("^BC\t(%d+)\t0\t2\t23219$")
+    check(first and second and first~=second,"compose remembers separate source slots for duplicate attachments")
+    receive("BT\t"..first.."\t23219\t"..firstToken)
+    receive("BT\t"..second.."\t23219\t"..secondToken)
+    for index,token in ipairs({firstToken,secondToken}) do
+        SendMailAttachmentButton_OnClick({GetID=function() return index end})
+        check(activeEdit.text:find(token,1,true) and composeItems[index]==belt,"sharing an attachment keeps it attached")
+        activeEdit:SetText("")
+    end
+    event("MAIL_CLOSED")
+    auction.link=belt
+    HandleModifiedItemClick(GetAuctionItemLink("list",1))
+    local req=sent[#sent]:match("^AL\t(%d+)\t2\t")
+    check(req and activeEdit.text=="","cold auction capture waits for the authorized listings")
+    for i,token in ipairs({firstToken,secondToken}) do
+        receive(table.concat({"AO",req,23219,i,i==1 and strength or stamina,1,token},"\t"))
+    end
+    receive("AE\t"..req)
+    check(auctionChoices and #auctionChoices==3,"indistinguishable auctions offer their two signed rolls")
+    auctionChoices[3].func()
+    check(activeEdit.text:find(secondToken,1,true) and not activeEdit.text:find(firstToken,1,true),"auction choice shares only its selected copy")
     activeEdit,modifiedClick=nil,false
 end
 print("PASS: "..checks.." affix UI checks (Lua 5.1)")
