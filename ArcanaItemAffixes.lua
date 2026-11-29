@@ -609,21 +609,26 @@ local function ReadLootNotice(fields)
     local count, self = P.UInt(fields[5]), fields[6] == "1"
     local name, token = fields[7], P.ChatToken(fields[8])
     if not entry or not property or not seed or not count or not name or not token then return end
+    if lastLootLine and lastLootLine.frames then lastLootLine = nil end
     if #lootNotices == 64 then table.remove(lootNotices, 1) end
     lootNotices[#lootNotices+1] = { entry=entry, property=property, seed=seed, count=count, self=self,
-        name=name, token=token, expires=GetTime()+5 }
+        name=name, token=token, created=fields[1]=="CN", expires=GetTime()+5 }
 end
 
-local function AnnotateLoot(text, lineId)
-    if not lineId then return text end
-    if lastLootLine and lastLootLine.id == lineId and lastLootLine.text == text then
+local function AnnotateLoot(frame, text, lineId)
+    -- Some client chat providers omit the native line ID. Multiple chat frames
+    -- see one event in succession, while the next award revisits the same frame.
+    local useId = type(lineId) == "number" and lineId > 0
+    if lastLootLine and lastLootLine.id == lineId and lastLootLine.text == text and
+        (useId or not lastLootLine.frames[frame]) then
+        if not useId then lastLootLine.frames[frame] = true end
         return lastLootLine.result
     end
     local link, payload = text:match("(|c%x%x%x%x%x%x%x%x" .. nativeItemLink .. ")")
     local result = text
     if link then
-        local entry, property, seed = payload:match("^(%d+):[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:(%-?%d+):(%d+):")
-        entry, property, seed = tonumber(entry), tonumber(property), tonumber(seed)
+        local entry, property, seed = (payload .. ":"):match("^(%d+):[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:([^:]*):([^:]*):")
+        entry, property, seed = tonumber(entry), tonumber(property) or 0, (tonumber(seed) or 0) % 4294967296
         local now, i = GetTime(), 1
         while i <= #lootNotices do
             local notice = lootNotices[i]
@@ -631,7 +636,10 @@ local function AnnotateLoot(text, lineId)
                 table.remove(lootNotices, i)
             elseif notice.entry == entry and notice.property == property and (property >= 0 or notice.seed == seed) then
                 local expected
-                if notice.self then
+                if notice.created then
+                    expected = notice.count == 1 and format(LOOT_ITEM_CREATED_SELF, link) or
+                        format(LOOT_ITEM_CREATED_SELF_MULTIPLE, link, notice.count)
+                elseif notice.self then
                     expected = notice.count == 1 and format(LOOT_ITEM_SELF, link) or
                         format(LOOT_ITEM_SELF_MULTIPLE, link, notice.count)
                 else
@@ -650,20 +658,22 @@ local function AnnotateLoot(text, lineId)
             end
         end
     end
-    lastLootLine = { id=lineId, text=text, result=result }
+    lastLootLine = { id=lineId, text=text, result=result, frames=not useId and {[frame]=true} or nil }
     return result
 end
 
-local function AnnotateChat(_, event, text, ...)
+local function AnnotateChat(frame, event, text, ...)
     local result = text:gsub("(" .. nativeItemLink .. ")%[AAF:(%x+)%]", function(link, _, value)
         local token = P.ChatToken(value)
         if token then return LocalChatLink(link, token) end
     end)
-    if event == "CHAT_MSG_LOOT" then result = AnnotateLoot(result, select(10, ...)) end
+    if event == "CHAT_MSG_LOOT" then result = AnnotateLoot(frame, result, select(10, ...)) end
     return false, result, ...
 end
 
 local chatRelay, relaySequence = false, 0
+local bagCapture, bagSequence, clickedBagButton = false, 0, nil
+local bagShares = {}
 local chatMetadata = "(|Hitem:[%d:%-]+):AAF:(%x+)(|h[^|]*|h|r)"
 local chatTypes = {SAY=1,PARTY=2,RAID=3,GUILD=4,OFFICER=5,YELL=6,WHISPER=7,EMOTE=10,
     CHANNEL=17,RAID_LEADER=39,RAID_WARNING=40,BATTLEGROUND=44,BATTLEGROUND_LEADER=45,PARTY_LEADER=51}
@@ -712,12 +722,35 @@ local function ChatTextWithToken(link, token)
     return link
 end
 
+-- Keep resolved signatures while their draft is open. The server also holds the latest
+-- captures for a send in the same frame as the click, before BT can reach the editor.
+local function CaptureBagLink(link, bag, slot, edit)
+    local entry = P.Entry(link)
+    if not entry or not P.BagKey(bag, slot) or GetContainerItemLink(bag, slot) ~= link then return link end
+    local live = edit:GetText() or ""
+    for marker, share in pairs(bagShares) do
+        if share.edit == edit and not live:find(":AAF:" .. marker .. "|h", 1, true) then
+            bagShares[marker] = nil
+        end
+    end
+    bagSequence = bagSequence % 2147483647 + 1
+    local marker = "B" .. bagSequence
+    bagShares[marker] = {id=bagSequence, entry=entry, edit=edit}
+    Send(table.concat({"BC", bagSequence, bag, slot, entry}, "\t"))
+    return LocalChatLink(link, marker)
+end
+
 local function RelayChat(text, chatType)
     local records, ordinal = {}, 0
     local native = text:gsub("|Hitem:[^|]+|h[^|]*|h|r", function(link)
         ordinal = ordinal + 1
         return (link:gsub(chatMetadata, function(base, value, caption)
             local token = P.ChatToken(value)
+            local share = bagShares[value]
+            if share and share.entry == P.Entry(base) then
+                token = share.token
+                if not share.ready then token = "@" .. share.id end
+            end
             if token then records[#records+1] = ordinal .. ":" .. token end
             return base .. caption
         end))
@@ -759,6 +792,21 @@ if SendChatMessage then
     end
 end
 
+-- The stock bag frame and Bagnon's live slots both use this handler. Bind only the
+-- insertion made inside the click, including when GameTooltip is rebuilding.
+if ContainerFrameItemButton_OnModifiedClick then
+    local modifiedClick = ContainerFrameItemButton_OnModifiedClick
+    local function FinishClick(previous, ...)
+        clickedBagButton = previous
+        return ...
+    end
+    ContainerFrameItemButton_OnModifiedClick = function(button, ...)
+        local previous = clickedBagButton
+        clickedBagButton = IsModifiedClick("CHATLINK") and button or nil
+        return FinishClick(previous, modifiedClick(button, ...))
+    end
+end
+
 if ChatEdit_InsertLink and ChatEdit_GetActiveWindow and GetMouseFocus then
     local insertLink = ChatEdit_InsertLink
     local function FinishInsert(edit, ...)
@@ -767,12 +815,14 @@ if ChatEdit_InsertLink and ChatEdit_GetActiveWindow and GetMouseFocus then
     end
     ChatEdit_InsertLink = function(link, ...)
         local tooltip = GameTooltip
-        local view = tooltip.arcanaAffixView or tooltip.arcanaAffixSnapshot
-        if view and view.row and view.row.chatToken and view.link == link and tooltip:IsShown() and
+        local edit = ChatEdit_GetActiveWindow()
+        local view = tooltip.arcanaAffixView or CurrentBagView(tooltip) or tooltip.arcanaAffixSnapshot
+        if clickedBagButton and bagCapture and edit then
+            link = CaptureBagLink(link, clickedBagButton:GetParent():GetID(), clickedBagButton:GetID(), edit)
+        elseif view and view.row and view.row.chatToken and view.link == link and tooltip:IsShown() and
             view.owner == GetMouseFocus() and tooltip:GetOwner() == view.owner and CurrentLink(tooltip) == link then
             link = ChatTextWithToken(link, view.row.chatToken)
         end
-        local edit = ChatEdit_GetActiveWindow()
         if chatRelay and edit then
             UpdateChatBudget(edit, MetadataBytes(link))
             return FinishInsert(edit, insertLink(link, ...))
@@ -856,7 +906,7 @@ events:SetScript("OnEvent", function(self, event, ...)
     if event == "ADDON_LOADED" then
         if (...) == "Blizzard_InspectUI" then HookInspection() end
     elseif event == "PLAYER_LOGIN" then
-        chatRelay = false
+        chatRelay, bagCapture = false, false
         if type(RegisterAddonMessagePrefix) == "function" then RegisterAddonMessagePrefix("AAF") end
         Send("LINKS")
         Sync()
@@ -866,7 +916,13 @@ events:SetScript("OnEvent", function(self, event, ...)
         local f, completedContext = P.Receive(state, message)
         if f[1] == "RELAY" then
             chatRelay = f[2] == "1"
-        elseif f[1] == "LN" then
+            bagCapture = chatRelay and f[3] == "BAG"
+        elseif f[1] == "BT" then
+            local share = bagShares["B" .. (f[2] or "")]
+            if share and share.entry == P.UInt(f[3]) then
+                share.ready, share.token = true, P.ChatToken(f[4])
+            end
+        elseif f[1] == "LN" or f[1] == "CN" then
             ReadLootNotice(f)
         elseif f[1] == "LV" then
             local view = chatItemView
