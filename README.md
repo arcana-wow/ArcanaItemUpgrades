@@ -1,5 +1,20 @@
 # ArcanaItemUpgrades
 
+## Item links in chat (1.18.14)
+
+Click an item receipt or Shift-click a physical item into chat to share its
+rolled Arcana stat. A recipient with the addon can click the link or forward
+it. Links signed by the matching Test server retain the roll after a restart.
+The snapshot records the stat at the time of sharing.
+
+Satchel receipts, boss loot, crafts, quest rewards, group rolls, cooperative
+rewards and bot messages carry the awarded copy. The addon can also share
+from bags, equipment, personal and guild banks, inspection, trade, buyback,
+loot, mail and auctions. When Wrath exposes identical auction listings with
+different rolls, choose the affix to share. For an outgoing attachment whose
+source the client lost, reattach it from the bag and Shift-click it again.
+Recipe previews and catalog entries describe an item before any copy is rolled.
+
 ## Chat capacity (1.18.10, Test)
 
 On a server advertising affix relay version 1, linking affixed items keeps the
