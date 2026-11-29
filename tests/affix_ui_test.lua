@@ -105,6 +105,8 @@ local ring="|Hitem:45809:0:0:0:0:0:0:0:80|h[Ring]|h"
 local relic="|Hitem:40711:0:0:0:0:0:0:0:80|h[Relic]|h"
 local boots="|Hitem:10411:1:0:0:0:0:0:0:24|h[Footpads of the Fang]|h"
 local links={[11]=ring, [18]=relic, [8]=boots}
+BANK_CONTAINER, NUM_BANKGENERIC_SLOTS, NUM_BAG_SLOTS = -1, 28, 4
+function BankButtonIDToInvSlotID(button) return 39 + button end
 function GetInventoryItemLink(unit, slot) return links[slot] end
 function StaticPopup_Show(kind, a,b,data) popup={kind=kind,data=data,text=string.format(StaticPopupDialogs[kind].text,a,b)} end
 local layoutColors
@@ -374,6 +376,71 @@ receive("B\t0\t1\t10411\t200\t"..stamina.."\t1");receive("DONE")
 bagHover();check(rendered("+4 Stamina")==0,"inventory mutation rejects old snapshot even for an identical link")
 id=latestRequest();reply(id,10411,201,strength)
 check(rendered("+2 Strength")==1,"exact query resolves the new instance after stale snapshot")
+
+-- Bagnon reanchors personal-bank tooltips and passes a native inventory slot.
+-- The server's synchronized copy for that same item uses container -1.
+do
+    local owner = CreateFrame("Button","RegressionMainBankSlot")
+    local link = "|Hitem:16824:1:0:0:0:0:0:0:60|h[Nightslayer Boots]|h"
+    local bonus = pack(38,15,60,2)
+    local first, last = BankButtonIDToInvSlotID(1), BankButtonIDToInvSlotID(NUM_BANKGENERIC_SLOTS)
+    local bank = {[1]=link, [NUM_BANKGENERIC_SLOTS]=link}
+    local getContainer = GetContainerItemLink
+    function GetContainerItemLink(bag, slot)
+        if bag == BANK_CONTAINER then return bank[slot] end
+        return getContainer(bag, slot)
+    end
+    links[first], links[last] = link, link
+    local function hover(slot)
+        tooltip:SetOwner(owner)
+        tooltip:SetInventoryItem("player",slot)
+    end
+    local function queryCount()
+        local count = 0
+        for _, message in ipairs(sent) do
+            if message:match("^Q\t") then count = count + 1 end
+        end
+        return count
+    end
+    tooltip:Hide();tick(0.3)
+    receive("SYNC")
+    receive("B\t-1\t1\t16824\t501\t"..bonus.."\t1")
+    receive("B\t-1\t28\t16824\t502\t"..strength.."\t1")
+    receive("DONE")
+    local before = queryCount()
+    for i=1,12 do
+        hover(first);tick(0.25)
+        check(rendered("+15 Attack Power")==1,"main-bank redraw always shows the exact affix")
+        check(GameTooltipTextLeft7:GetText()=="|cff00ff00+15 Attack Power|r\n+5 Stamina","main-bank enchant stays below affix")
+    end
+    hover(last)
+    check(rendered("+2 Strength")==1 and rendered("+15 Attack Power")==0,"last bank slot uses its own same-link copy")
+    check(queryCount()==before,"synchronized bank redraws make no tooltip requests")
+    rebuild(link);tick()
+    check(rendered("+2 Strength")==1,"bank affix survives asynchronous item-data rebuild")
+
+    event("PLAYERBANKSLOTS_CHANGED",1);hover(first)
+    local old = latestRequest()
+    before = queryCount()
+    for i=1,8 do hover(first);tick(0.05) end
+    check(queryCount()==before,"cold bank slot keeps its in-flight query across repeated owner resets")
+    event("PLAYERBANKSLOTS_CHANGED",1);hover(first)
+    local replacement = latestRequest()
+    reply(old,16824,501,bonus)
+    check(old~=replacement and rendered("+15 Attack Power")==0,"replaced bank item rejects its former reply")
+    reply(replacement,16824,503,stamina)
+    hover(first)
+    check(rendered("+4 Stamina")==1 and rendered("+15 Attack Power")==0,"same-link replacement retains its own affix")
+    event("PLAYERBANKSLOTS_CHANGED",1);hover(first)
+    local pendingBank = latestRequest()
+    bank[1]=nil
+    event("BANKFRAME_CLOSED");before=queryCount();tick()
+    reply(pendingBank,16824,503,stamina)
+    check(queryCount()==before and rendered("+4 Stamina")==0,"bank close retires the binding and rejects later replies")
+    GetContainerItemLink = getContainer
+    links[first], links[last] = nil, nil
+    tooltip:Hide();tick()
+end
 
 -- Reroll while already hovered refreshes from the new authoritative sync.
 sync(); tooltip:SetInventoryItem("player",8)
