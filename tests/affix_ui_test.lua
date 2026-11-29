@@ -73,6 +73,9 @@ function ChatEdit_InsertLink(link)
     if edit and edit.Insert then edit:Insert(" "..link) end
     return true
 end
+function ContainerFrameItemButton_OnModifiedClick(button)
+    return ChatEdit_InsertLink(GetContainerItemLink(button:GetParent():GetID(),button:GetID()))
+end
 function GetMouseFocus() return mouseFocus end
 function IsModifiedClick(kind) return modifiedClick and (not kind or kind=="CHATLINK") end
 function SendChatMessage(...) wireChat={...};return "sent" end
@@ -954,6 +957,27 @@ local function click(text, expectedToken)
     check(entry == "10411" and token == expectedToken, "link click resolves its own token")
     return request
 end
+LOOT_ITEM_CREATED_SELF,LOOT_ITEM_CREATED_SELF_MULTIPLE="You create: %s.","You create: %sx%d."
+do
+    local ring="|cff0070dd|Hitem:20964:0:0:0:0:0:1021::60|h[Aquamarine Signet of the Whale]|h|r"
+    local defense=3*524288+42*4096+4*64+12
+    local created=format(LOOT_ITEM_CREATED_SELF,ring)
+    local loot=format(LOOT_ITEM_SELF,ring)
+    receive(table.concat({"CN",20964,1021,0,1,1,"Tester",firstToken},"\t"))
+    check(filterChat("LOOT",loot,910)==loot,"loot cannot consume the pending craft")
+    local posted=filterChat("LOOT",created,911)
+    check(posted:find(firstToken,1,true),"crafted random-property ring with an empty seed gets its own signature")
+    SetItemRef(posted:match("|H([^|]+)|h"),posted,"LeftButton")
+    local id=sent[#sent]:match("^L\t(%d+)\t20964\t"..firstToken.."$")
+    check(id,"click on creation looks up its own roll")
+    receive("LV\t"..id.."\t20964\t"..defense); tick()
+    check(rendered("+4 Defense Rating",itemRef)==1,"creation tooltip displays +4 Defense")
+    receive(table.concat({"CN",20964,1021,0,2,1,"Tester",secondToken},"\t"))
+    check(filterChat("LOOT",created,912)==created,"a single craft cannot consume a batch")
+    check(filterChat("LOOT",format(LOOT_ITEM_CREATED_SELF_MULTIPLE,ring,2),913):find(secondToken,1,true),
+        "batch craft uses its own bonus")
+    check(filterChat("LOOT",created,914)==created,"an unsigned copy with the same name stays plain")
+end
 local ownLoot = format(LOOT_ITEM_SELF,nativeBoots)
 local partyLoot = format(LOOT_ITEM,"Other",nativeBoots)
 notice(firstToken,"Tester",true)
@@ -1128,4 +1152,48 @@ check(wireChat[1]=="plain text" and sent[#sent]=="RLC" and #sent==before+1,
     "ordinary sending cancels an abandoned companion")
 activeEdit=nil
 
+-- Exercise the stock/Bagnon modified-click entry point, including a cold immediate send.
+do
+    local ring="|cff0070dd|Hitem:20964:0:0:0:0:0:1021:0:60|h[Aquamarine Signet of the Whale]|h|r"
+    local slot=1
+    local parent={GetID=function() return 0 end}
+    local button={GetParent=function() return parent end,GetID=function() return slot end}
+    local defense=3*524288+42*4096+4*64+12
+    receive("RELAY\t1\tBAG")
+    receive("SYNC"); receive("B\t0\t1\t20964\t101\t"..defense.."\t1\t"..firstToken); receive("DONE")
+    bagLink=ring
+    tooltip:SetOwner(bagOwner); tooltip:SetBagItem(0,1)
+    check(rendered("+4 Defense Rating",tooltip)==1,"exact bag contains the defense roll")
+    rebuild(ring,tooltip)
+    activeEdit,mouseFocus,modifiedClick=editor(255),nil,true
+    ContainerFrameItemButton_OnModifiedClick(button)
+    local id=sent[#sent]:match("^BC\t(%d+)\t0\t1\t20964$")
+    check(id,"redrawing tooltip and detached focus still capture the clicked bag slot")
+    local start=#sent
+    SendChatMessage(activeEdit.text,"SAY")
+    check(relayPayload(start)=="1\t "..ring.."\t1:@"..id,"immediate /say references the server capture")
+    slot=2
+    ContainerFrameItemButton_OnModifiedClick(button)
+    local id2=sent[#sent]:match("^BC\t(%d+)\t0\t2\t20964$")
+    check(id2 and id2~=id,"same-name second slot has a separate capture")
+    receive("BT\t"..id2.."\t20964\t"..secondToken)
+    receive("BT\t"..id.."\t20964\t"..firstToken)
+    for channel,code in pairs({SAY=1,PARTY=2,PARTY_LEADER=51,RAID=3,RAID_LEADER=39,RAID_WARNING=40,
+        GUILD=4,OFFICER=5,YELL=6,WHISPER=7,EMOTE=10,CHANNEL=17,BATTLEGROUND=44,BATTLEGROUND_LEADER=45}) do
+        start=#sent; SendChatMessage(activeEdit.text,channel)
+        check(relayPayload(start)==code.."\t "..ring.." "..ring.."\t1:"..firstToken..",2:"..secondToken,
+            channel.." retains both exact rolls and full native text")
+        local posted=filterChat(channel,ring.."[AAF:"..firstToken.."]",940)
+        modifiedClick=false; SetItemRef(posted:match("|H([^|]+)|h"),posted,"LeftButton")
+        local request=sent[#sent]:match("^L\t(%d+)\t20964\t"..firstToken.."$")
+        check(request,channel.." click requests the first copy")
+        receive("LV\t"..request.."\t20964\t"..defense);tick()
+        check(rendered("+4 Defense Rating",itemRef)==1,channel.." displays the ring's affix")
+    end
+    receive("BT\t"..id2.."\t20964\t")
+    start=#sent; SendChatMessage(activeEdit.text,"SAY")
+    check(relayPayload(start)=="1\t "..ring.." "..ring.."\t1:"..firstToken,
+        "an ordinary bag share does not discard the other ring's bonus")
+    activeEdit,modifiedClick=nil,false
+end
 print("PASS: "..checks.." affix UI checks (Lua 5.1)")
