@@ -112,7 +112,7 @@ local id=string.rep("a",32)
 local function quote()
     click("ArcanaHeirloomForge")
     local req=request();check(req[1]=="QUOTE")
-    receive("QUOTE\t"..req[2].."\t"..id.."\t1\t700001\t0\t6\t10\t2\t0\t0\t30")
+    receive("QUOTE\t"..req[2].."\t"..id.."\t1\t700001\t0\t2\t6\t2\t0\t0\t30")
     check(confirmation:IsShown())
 end
 host:HeirloomTabChanged("Heirloom");snapshot();click("ArcanaHeirloomRow1")
