@@ -448,11 +448,18 @@ events:SetScript("OnEvent",function(_,event,prefix,message,channel,sender)
         if not pending or tonumber(fields[2])~=pending.request then return end
         if fields[1]=="BEGIN" and pending.kind=="SYNC" then
             snapshot=P.Begin(fields,pending.request);return
+        elseif fields[1]=="GOLD" and snapshot and pending.kind=="SYNC" then
+            local low,high=P.Number(fields[3],100),P.Number(fields[4],100)
+            if #fields~=4 or not low or low<1 or not high or high<low then snapshot=nil;return end
+            snapshot.goldMin,snapshot.goldMax=low,high
+            return
         elseif fields[1]=="ROW" or fields[1]=="ORIGINAL" then
             if not P.Append(snapshot,fields,catalogue) then snapshot=nil end
             return -- Stage the snapshot atomically; render once at END, not once per row.
         elseif fields[1]=="END" and pending.kind=="SYNC" then
             if P.Complete(snapshot,fields) then
+                -- Older realms predate the GOLD message and use the original 3–5 percent range.
+                P.Materials[1].minimum,P.Materials[1].maximum=snapshot.goldMin or 3,snapshot.goldMax or 5
                 progress,originals=snapshot.rows,snapshot.originals;valid=true;reason=""
             else valid=false;reason="The collection response was incomplete. Refresh to try again." end
             pending=nil;snapshot=nil
