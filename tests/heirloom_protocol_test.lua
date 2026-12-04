@@ -25,7 +25,7 @@ assert(#P.Filter(catalogue,progress,"Completed","blood")==0)
 assert(#P.Filter(catalogue,progress,"All","")==3)
 assert(#P.Filter(catalogue,progress,"All","%[")==0)
 assert(P.Filter(catalogue,progress,"All","  ThUnDeR  ")[1]==700002)
-local a,b=P.Preview(0,0,2);assert(a==6 and b==10)
+local a,b=P.Preview(0,0,2);assert(a==2 and b==6)
 a,b=P.Preview(99,0,100);assert(a==1 and b==1)
 assert(not P.Preview(100,0,1))
 assert(not P.Preview(0,5,2))
@@ -40,7 +40,7 @@ end
 assert(not P.Preview(0,8,1))
 local id=string.rep("a",32)
 local selection={request=2,kind=1,family=700001,quantity=2,source=0,original=0}
-local fields=P.Split("QUOTE\t2\t"..id.."\t1\t700001\t0\t6\t10\t2\t0\t0\t30")
+local fields=P.Split("QUOTE\t2\t"..id.."\t1\t700001\t0\t2\t6\t2\t0\t0\t30")
 assert(P.Quote(fields,selection,10).expires==40)
 for _,index in ipairs({2,4,5,7,8,9,10,11,12}) do
     local old=fields[index];fields[index]="9999999999"

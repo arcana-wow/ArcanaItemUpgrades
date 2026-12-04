@@ -101,9 +101,10 @@ local function event(name,...) events.scripts.OnEvent(events,name,...) end
 local function tick(seconds) now=now+(seconds or 1);events.scripts.OnUpdate(events) end
 local function request() return P.Split(sent[#sent]) end
 local function receive(message,sender) event("CHAT_MSG_ADDON","ARHL",message,"WHISPER",sender or "Tester") end
-local function snapshot(progress)
+local function snapshot(progress,legacy)
     local req=request();check(req[1]=="SYNC")
     receive("BEGIN\t"..req[2].."\t1\t1")
+    if not legacy then receive("GOLD\t"..req[2].."\t1\t3") end
     receive("ROW\t"..req[2].."\t700001\t"..(progress or 0).."\t0")
     receive("ORIGINAL\t"..req[2].."\t700001\t42\t0\t1\t16905")
     receive("END\t"..req[2])
@@ -112,10 +113,11 @@ local id=string.rep("a",32)
 local function quote()
     click("ArcanaHeirloomForge")
     local req=request();check(req[1]=="QUOTE")
-    receive("QUOTE\t"..req[2].."\t"..id.."\t1\t700001\t0\t6\t10\t2\t0\t0\t30")
+    receive("QUOTE\t"..req[2].."\t"..id.."\t1\t700001\t0\t2\t6\t2\t0\t0\t30")
     check(confirmation:IsShown())
 end
 host:HeirloomTabChanged("Heirloom");snapshot();click("ArcanaHeirloomRow1")
+check(P.Materials[1].minimum==1 and P.Materials[1].maximum==3)
 check(forge.enabled)
 frames.ArcanaHeirloomQuantity:SetText("0");check(not forge.enabled)
 frames.ArcanaHeirloomQuantity:SetText("101");check(not forge.enabled)
@@ -411,4 +413,5 @@ end
 GameTooltip:Show();confirmation:Show();host:Hide()
 check(not GameTooltip:IsShown() and not confirmation:IsShown())
 host:Show();tick(1);check(request()[1]=="SYNC")
+snapshot(0,true);check(P.Materials[1].minimum==3 and P.Materials[1].maximum==5)
 print("PASS "..checks.." heirloom UI checks including teardown and durable payment recovery")

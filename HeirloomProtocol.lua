@@ -2,7 +2,7 @@
 ArcanaHeirloomProtocol = {}
 local P = ArcanaHeirloomProtocol
 P.Materials = {
-    {name="100 gold",minimum=3,maximum=5},
+    {name="100 gold",minimum=1,maximum=3},
     {name="Emblem of Triumph",entry=47241,minimum=1,maximum=3},
     {name="Emblem of Frost",entry=49426,minimum=3,maximum=5},
     {name="Wintergrasp Mark",entry=43589,minimum=3,maximum=5},
